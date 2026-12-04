@@ -135,6 +135,9 @@ jobs:
     # Drives the built UI in Chromium with Tauri's IPC mocks (app/e2e/fixtures.ts).
     name: App E2E (Playwright)
     runs-on: ubuntu-24.04
+    # The browser install once hung until GitHub's 6-hour limit (v0.7.5): cap the job,
+    # and retry an install that stalls instead of waiting on it.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: app
@@ -146,7 +149,13 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium
+        run: |
+          for i in 1 2 3; do
+            timeout 8m npx playwright install --with-deps chromium && exit 0
+            echo "::warning::playwright install attempt $i failed or stalled"
+          done
+          exit 1
       - run: npm run build
       - run: npm run e2e
       - name: Upload Playwright report
