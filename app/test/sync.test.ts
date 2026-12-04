@@ -154,6 +154,74 @@ describe("polling", () => {
   });
 });
 
+describe("pausing", () => {
+  const pausedTab = track("Some Video", "Some Channel", { player: "Chrome", isPlaying: false });
+
+  it("keeps the song when the player pauses and another player's paused media shows up", async () => {
+    const s = setup();
+    s.play({ ...uprising, positionMs: 10_000 });
+    await s.sync.poll();
+    await flush();
+    s.tick(2000);
+    s.play(pausedTab);
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
+    expect(s.sync.current).toMatchObject({ title: "Uprising", isPlaying: false, positionMs: 12_000 });
+    expect(s.ui.nowPlaying).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Uprising", isPlaying: false }));
+  });
+
+  it("keeps it through an empty reading too", async () => {
+    const s = setup();
+    s.play(uprising);
+    await s.sync.poll();
+    await flush();
+    s.play(null);
+    await s.sync.poll();
+    s.play(pausedTab);
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
+    expect(s.sync.current?.title).toBe("Uprising");
+  });
+
+  it("changes song once another one plays", async () => {
+    const s = setup();
+    s.play(uprising);
+    await s.sync.poll();
+    await flush();
+    s.play({ ...pausedTab, isPlaying: true });
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(2);
+    expect(s.sync.current?.title).toBe("Some Video");
+  });
+
+  it("waits for a song skipped to while paused to play, even in the same player", async () => {
+    const s = setup();
+    s.play(uprising);
+    await s.sync.poll();
+    await flush();
+    s.play({ ...wonderwall, isPlaying: false });
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
+    s.play(wonderwall);
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(2);
+    expect(s.sync.current?.title).toBe("Wonderwall - Remastered");
+  });
+
+  it("follows a paused track when nothing was followed yet", async () => {
+    const s = setup();
+    s.play(pausedTab);
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("event-driven polling", () => {
   it("polls every POLL_MS without playback events, every EVENT_POLL_MS with them", () => {
     expect(pollIntervalFor(null)).toBe(POLL_MS);

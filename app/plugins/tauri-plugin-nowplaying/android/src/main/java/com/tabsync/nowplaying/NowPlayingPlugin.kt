@@ -171,7 +171,9 @@ class NowPlayingPlugin(private val activity: Activity) : Plugin(activity) {
      * The session to report, with its track: among the followed apps' sessions
      * that have something to show, a playing one before a paused one, then
      * YouTube, then browsers, then Spotify; among equals the first (Android lists
-     * the most recently active first). Throws SecurityException without access.
+     * the most recently active first). When nothing plays, the app that played last
+     * comes first, so pausing keeps the paused song (sources.rs `pick_after`).
+     * Throws SecurityException without access.
      */
     private fun chosen(): Pair<MediaController, JSObject>? {
         val msm = activity.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
@@ -182,14 +184,19 @@ class NowPlayingPlugin(private val activity: Activity) : Plugin(activity) {
             val app = APPS[c.packageName] ?: continue
             val track = toTrack(c, app) ?: continue
             val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-            val score = (if (playing) 10 else 0) + app.service.rank
+            val kept = !playing && c.packageName == lastPlaying
+            val score = (if (playing) 20 else 0) + (if (kept) 10 else 0) + app.service.rank
             if (score > bestScore) {
                 best = Pair(c, track)
                 bestScore = score
             }
         }
+        best?.let { (c, _) -> if (c.playbackState?.state == PlaybackState.STATE_PLAYING) lastPlaying = c.packageName }
         return best
     }
+
+    /** The package of the session last reported playing, for `chosen`. */
+    private var lastPlaying: String? = null
 
     private fun toTrack(c: MediaController, app: App): JSObject? {
         val m: MediaMetadata = c.metadata ?: return null

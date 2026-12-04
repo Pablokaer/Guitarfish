@@ -1,7 +1,7 @@
 //! Which players the detectors follow, and which one wins when several play.
 //! Pure logic (no OS calls), so it is tested on every OS: the detectors in
 //! `desktop.rs`, `desktop/linux.rs` and the Kotlin plugin (which mirrors it) only
-//! read the OS and ask this module which session to report.
+//! read the OS and ask this module which session to report (`LastPlaying::pick`).
 
 /// The service behind a media session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,17 +194,44 @@ fn play_rank(playing: Option<bool>) -> u8 {
 
 /// The session to report: a playing one before a paused one, then YouTube, then
 /// other browser media, then Spotify; among equals, the first (callers put the
-/// OS's current session first). `key` gives each candidate's service and play state.
-pub fn pick<T>(candidates: &[T], key: impl Fn(&T) -> (Service, Option<bool>)) -> Option<usize> {
-    let mut best: Option<(usize, (u8, u8))> = None;
+/// OS's current session first). When nothing plays, the session that played last
+/// (`key`'s flag) comes first: pausing keeps the paused song, not a stopped tab
+/// elsewhere. `key` gives each candidate's service, play state and that flag.
+pub fn pick_after<T>(candidates: &[T], key: impl Fn(&T) -> ((Service, Option<bool>), bool)) -> Option<usize> {
+    let mut best: Option<(usize, (bool, bool, u8, u8))> = None;
     for (i, c) in candidates.iter().enumerate() {
-        let (service, playing) = key(c);
-        let score = (play_rank(playing), service.rank());
+        let ((service, playing), last) = key(c);
+        let plays = playing == Some(true);
+        let score = (plays, !plays && last, play_rank(playing), service.rank());
         if best.is_none_or(|(_, b)| score > b) {
             best = Some((i, score));
         }
     }
     best.map(|(i, _)| i)
+}
+
+/// Remembers which session was last reported playing (by an id the detector gives),
+/// for `pick_after`. One per detector, read and updated on every pick.
+pub struct LastPlaying(std::sync::Mutex<Option<String>>);
+
+impl LastPlaying {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Picks as `pick_after`; `key` gives each candidate's service, play state and id.
+    pub fn pick<T>(&self, candidates: &[T], key: impl Fn(&T) -> (Service, Option<bool>, String)) -> Option<usize> {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let i = pick_after(candidates, |c| {
+            let (service, playing, id) = key(c);
+            ((service, playing), last.as_deref() == Some(id.as_str()))
+        })?;
+        let (_, playing, id) = key(&candidates[i]);
+        if playing == Some(true) {
+            *last = Some(id);
+        }
+        Some(i)
+    }
 }
 
 #[cfg(test)]
@@ -297,7 +324,7 @@ mod tests {
     #[test]
     fn playing_wins_then_youtube() {
         use Service::*;
-        let pick_of = |c: &[(Service, Option<bool>)]| pick(c, |&(s, p)| (s, p));
+        let pick_of = |c: &[(Service, Option<bool>)]| pick_after(c, |&(s, p)| ((s, p), false));
         // Spotify plays, YouTube is paused: Spotify.
         assert_eq!(pick_of(&[(Youtube, Some(false)), (Spotify, Some(true))]), Some(1));
         // Both play: YouTube.
@@ -313,5 +340,23 @@ mod tests {
         // Equals: the first (the OS's current session).
         assert_eq!(pick_of(&[(Youtube, Some(true)), (Youtube, Some(true))]), Some(0));
         assert_eq!(pick_of(&[]), None);
+    }
+
+    #[test]
+    fn pausing_keeps_the_session_that_played() {
+        use Service::*;
+        let last = LastPlaying::new();
+        let pick = |c: &[(Service, Option<bool>, &str)]| last.pick(c, |&(s, p, id)| (s, p, id.to_string()));
+        // Spotify plays beside a paused YouTube tab: Spotify.
+        assert_eq!(pick(&[(Youtube, Some(false), "tab"), (Spotify, Some(true), "spotify")]), Some(1));
+        // Spotify pauses: still Spotify, not the paused tab YouTube would win with.
+        assert_eq!(pick(&[(Youtube, Some(false), "tab"), (Spotify, Some(false), "spotify")]), Some(1));
+        // Nor a tab whose state can't be read.
+        assert_eq!(pick(&[(Youtube, None, "tab"), (Spotify, Some(false), "spotify")]), Some(1));
+        // Something else plays: that one, and it is now the one kept.
+        assert_eq!(pick(&[(Youtube, Some(true), "tab"), (Spotify, Some(false), "spotify")]), Some(0));
+        assert_eq!(pick(&[(Youtube, Some(false), "tab"), (Spotify, Some(false), "spotify")]), Some(0));
+        // The kept session is gone: the usual order.
+        assert_eq!(pick(&[(Spotify, Some(false), "spotify"), (YoutubeMusic, Some(false), "ytm")]), Some(1));
     }
 }
