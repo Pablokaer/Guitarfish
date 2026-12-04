@@ -279,6 +279,7 @@ const playback = new Playback({
     settings.playbackMode = mode;
     saveSettings(settings);
     if (mode === "spotify") void ensurePermission();
+    sync.unfollow();
     sync.relookup();
     renderLocalControls();
     renderNowPlaying();

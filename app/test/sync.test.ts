@@ -173,16 +173,26 @@ describe("pausing", () => {
 
   it("keeps it through an empty reading too", async () => {
     const s = setup();
-    s.play(uprising);
+    s.play({ ...uprising, positionMs: 10_000 });
     await s.sync.poll();
     await flush();
+    s.tick(3000);
     s.play(null);
     await s.sync.poll();
+    expect(s.sync.current).toMatchObject({ title: "Uprising", isPlaying: false, positionMs: 13_000 });
+    expect(s.ui.nowPlaying).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Uprising", isPlaying: false }));
     s.play(pausedTab);
     await s.sync.poll();
     await flush();
     expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
     expect(s.sync.current?.title).toBe("Uprising");
+  });
+
+  it("shows nothing when nothing has played yet", async () => {
+    const s = setup();
+    s.play(null);
+    await s.sync.poll();
+    expect(s.sync.current).toBeNull();
   });
 
   it("changes song once another one plays", async () => {
@@ -213,11 +223,24 @@ describe("pausing", () => {
     expect(s.sync.current?.title).toBe("Wonderwall - Remastered");
   });
 
-  it("follows a paused track from the other source (local player and streaming switched)", async () => {
+  it("keeps the song when a paused track of the other source shows up", async () => {
     const s = setup();
     s.play(track("Local Song", "Me", { source: "local", player: "Guitarfish" }));
     await s.sync.poll();
     await flush();
+    s.play({ ...uprising, isPlaying: false });
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(1);
+    expect(s.sync.current?.title).toBe("Local Song");
+  });
+
+  it("follows the new source's paused track once the user switches mode (unfollow)", async () => {
+    const s = setup();
+    s.play(track("Local Song", "Me", { source: "local", player: "Guitarfish" }));
+    await s.sync.poll();
+    await flush();
+    s.sync.unfollow();
     s.play({ ...uprising, isPlaying: false });
     await s.sync.poll();
     await flush();
