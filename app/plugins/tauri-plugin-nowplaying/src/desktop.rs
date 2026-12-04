@@ -33,7 +33,7 @@ pub(crate) fn start_events<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Read the current track from the OS: Spotify, YouTube (its app, YouTube Music or
-/// a browser tab) or other media in a browser, whichever `sources::pick` prefers.
+/// a browser tab) or other media in a browser, whichever `sources::pick_after` prefers.
 /// `track: None` when nothing is playing, or only a Spotify ad.
 pub fn read_now_playing() -> Result<NowPlayingResponse> {
     imp::read()
@@ -186,7 +186,12 @@ return ""
                 }
             }
         }
-        let pick = sources::pick(&found, |(_, t, playing)| (service(t), *playing));
+        static LAST: sources::LastPlaying = sources::LastPlaying::new();
+        let id = |what: &Chosen| match what {
+            Chosen::Spotify => "spotify".to_string(),
+            Chosen::Tab { browser, url } => format!("{}|{url}", browser.app),
+        };
+        let pick = LAST.pick(&found, |(what, t, playing)| (service(t), *playing, id(what)));
         let mut chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
         match pick {
             Some(i) => {
@@ -384,11 +389,13 @@ mod imp {
         }))
     }
 
-    /// The session to report and its track: the preferred one (`sources::pick`),
+    /// The session to report and its track: the preferred one (`sources::pick_after`),
     /// or, when it has nothing to show, the next one.
     fn current(mgr: &Manager) -> Result<Option<(Session, Track)>> {
+        static LAST: sources::LastPlaying = sources::LastPlaying::new();
         let mut all = sessions(mgr)?;
-        while let Some(i) = sources::pick(&all, |(s, src)| (src.service, Some(is_playing(s)))) {
+        let id = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+        while let Some(i) = LAST.pick(&all, |(s, src)| (src.service, Some(is_playing(s)), id(s))) {
             let (session, source) = all.swap_remove(i);
             if let Some(t) = track(&session, source)? {
                 return Ok(Some((session, t)));

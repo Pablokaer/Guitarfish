@@ -1,5 +1,5 @@
 //! Now-playing detector: Spotify, YouTube and YouTube Music, in their apps or in a
-//! browser. When several play, `sources::pick` chooses: a playing one first, and
+//! browser. When several play, `sources::pick_after` chooses: a playing one first, and
 //! among equals YouTube.
 //!
 //! * macOS   – AppleScript: the Spotify app, and the YouTube tabs of the running

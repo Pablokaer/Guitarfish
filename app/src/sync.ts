@@ -58,6 +58,7 @@ export interface SyncDeps {
  */
 export class SyncController {
   private _current: Track | null = null; // last detector reading
+  private followed: Track | null = null; // last track read, kept through empty readings
   private readAt = 0; // when `_current` was read, for smooth progress
   private currentKey: string | null = null; // identity of the track we looked up
   private seq = 0; // discards stale lookups when tracks change quickly
@@ -143,8 +144,10 @@ export class SyncController {
     this.polling = true;
     this.repoll = false;
     try {
-      const track = await this.deps.detector.read();
+      const read = await this.deps.detector.read();
+      const track = this.held(read);
       this._current = track;
+      if (track) this.followed = track;
       this.readAt = this.now();
       this.deps.ui.nowPlaying(track);
       if (track) {
@@ -159,6 +162,21 @@ export class SyncController {
       this.polling = false;
     }
     if (this.repoll) await this.poll();
+  }
+
+  /**
+   * Pausing must not change the song. When everything is paused the device reports
+   * whichever stopped media ranks first (a paused YouTube tab before Spotify, say), so
+   * a paused track other than the followed one is not a new song: the followed track
+   * stays, paused where it was. The song changes once another one plays, or when
+   * the source changes (the user switched between the local player and streaming).
+   */
+  private held(track: Track | null): Track | null {
+    const prev = this.followed;
+    if (!track || !prev || track.isPlaying) return track;
+    if (trackKey(track) === trackKey(prev) || track.source !== prev.source) return track;
+    const positionMs = this._current ? (this.livePosition() ?? prev.positionMs) : prev.positionMs;
+    return { ...prev, isPlaying: false, positionMs };
   }
 
   /** Look the playing track up again on the next poll (e.g. a tab was imported or deleted). */

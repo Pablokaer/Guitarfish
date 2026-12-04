@@ -103,15 +103,16 @@ fn read_state(p: &Proxy<'_>) -> Result<PlayerState> {
     })
 }
 
-/// The player to report, its proxy and its track: see `sources::pick`. A player
+/// The player to report, its proxy and its track: see `sources::pick_after`. A player
 /// that fails to answer is skipped, the others still count.
 fn current(conn: &Connection) -> Result<Option<(Proxy<'static>, Track)>> {
-    let mut found: Vec<(Proxy<'static>, Track)> = Vec::new();
+    static LAST: sources::LastPlaying = sources::LastPlaying::new();
+    let mut found: Vec<(Proxy<'static>, Track, String)> = Vec::new();
     for (name, source) in players(conn)? {
         let Ok(p) = player(conn, &name) else { continue };
         let Ok(state) = read_state(&p) else { continue };
         if let Some(track) = mpris::track_from_state(&state, source) {
-            found.push((p, track));
+            found.push((p, track, name.to_string()));
         }
     }
     let service = |t: &Track| match t.service.as_deref() {
@@ -120,7 +121,10 @@ fn current(conn: &Connection) -> Result<Option<(Proxy<'static>, Track)>> {
         Some("spotify") => Service::Spotify,
         _ => Service::Browser,
     };
-    Ok(sources::pick(&found, |(_, t)| (service(t), Some(t.is_playing))).map(|i| found.swap_remove(i)))
+    Ok(LAST
+        .pick(&found, |(_, t, name)| (service(t), Some(t.is_playing), name.clone()))
+        .map(|i| found.swap_remove(i))
+        .map(|(p, t, _)| (p, t)))
 }
 
 pub fn read() -> Result<NowPlayingResponse> {
