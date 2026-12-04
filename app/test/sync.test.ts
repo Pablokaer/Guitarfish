@@ -213,6 +213,18 @@ describe("pausing", () => {
     expect(s.sync.current?.title).toBe("Wonderwall - Remastered");
   });
 
+  it("follows a paused track from the other source (local player and streaming switched)", async () => {
+    const s = setup();
+    s.play(track("Local Song", "Me", { source: "local", player: "Guitarfish" }));
+    await s.sync.poll();
+    await flush();
+    s.play({ ...uprising, isPlaying: false });
+    await s.sync.poll();
+    await flush();
+    expect(s.ui.trackChanged).toHaveBeenCalledTimes(2);
+    expect(s.sync.current?.title).toBe("Uprising");
+  });
+
   it("follows a paused track when nothing was followed yet", async () => {
     const s = setup();
     s.play(pausedTab);

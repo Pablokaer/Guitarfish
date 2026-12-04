@@ -168,12 +168,13 @@ export class SyncController {
    * Pausing must not change the song. When everything is paused the device reports
    * whichever stopped media ranks first (a paused YouTube tab before Spotify, say), so
    * a paused track other than the followed one is not a new song: the followed track
-   * stays, paused where it was. The song changes once another one plays.
+   * stays, paused where it was. The song changes once another one plays, or when
+   * the source changes (the user switched between the local player and streaming).
    */
   private held(track: Track | null): Track | null {
     const prev = this.followed;
     if (!track || !prev || track.isPlaying) return track;
-    if (trackKey(track) === trackKey(prev)) return track;
+    if (trackKey(track) === trackKey(prev) || track.source !== prev.source) return track;
     const positionMs = this._current ? (this.livePosition() ?? prev.positionMs) : prev.positionMs;
     return { ...prev, isPlaying: false, positionMs };
   }
